@@ -1,0 +1,407 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>EuroVino Voting — Admin</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-slate-50 text-slate-900">
+  <div class="max-w-6xl mx-auto p-6 space-y-6">
+    <header class="flex items-start justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-semibold">EuroVino Voting — Admin</h1>
+        <p class="text-sm text-slate-600">Register votes per table and broadcast live updates to the public scoreboard.</p>
+      </div>
+      <div class="flex items-center gap-2">
+        <a class="px-3 py-2 rounded-lg bg-slate-900 text-white text-sm" href="/public" target="_blank" rel="noreferrer">Open Public View</a>
+      </div>
+    </header>
+
+    <div id="banner" class="hidden rounded-xl border border-amber-200 bg-amber-50 p-4 text-amber-900 text-sm"></div>
+
+    <section class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div class="lg:col-span-1 rounded-2xl bg-white shadow-sm border border-slate-200 p-5 space-y-4">
+        <div class="flex items-center justify-between">
+          <h2 class="text-lg font-semibold">Setup</h2>
+          <span id="lockBadge" class="text-xs px-2 py-1 rounded-full bg-slate-100 text-slate-700">Loading…</span>
+        </div>
+
+        <div class="space-y-3" id="setupForm">
+          <div class="text-sm text-slate-600">
+            Define the 6 wines/countries and number of tables (6–10). This will reset existing votes.
+          </div>
+
+          <div class="space-y-3" id="wineInputs"></div>
+
+          <div>
+            <label class="text-sm font-medium">Number of tables</label>
+            <input id="tablesCount" type="number" min="6" max="10" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+
+          <button id="applySetup" class="w-full rounded-xl bg-slate-900 text-white px-4 py-2 text-sm font-medium hover:bg-slate-800">
+            Apply setup (resets votes)
+          </button>
+        </div>
+
+        <hr class="border-slate-200"/>
+
+        <div class="space-y-2">
+          <div class="flex gap-2">
+            <button id="resetVotes" class="flex-1 rounded-xl bg-white border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50">
+              Reset votes
+            </button>
+            <button id="toggleLock" class="flex-1 rounded-xl bg-white border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50">
+              Lock
+            </button>
+          </div>
+          <p class="text-xs text-slate-500">Locking prevents changes to votes until unlocked.</p>
+        </div>
+      </div>
+
+      <div class="lg:col-span-2 rounded-2xl bg-white shadow-sm border border-slate-200 p-5 space-y-4">
+        <div class="flex items-center justify-between gap-4 flex-wrap">
+          <div>
+            <h2 class="text-lg font-semibold">Vote entry</h2>
+            <p class="text-sm text-slate-600"><span id="progress">—</span></p>
+          </div>
+
+          <div class="flex items-center gap-2">
+            <label class="text-sm font-medium">Table</label>
+            <select id="tableSelect" class="rounded-lg border border-slate-300 px-3 py-2 text-sm"></select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4" id="voteGrid"></div>
+
+        <div class="flex items-center justify-between gap-3 flex-wrap">
+          <button id="loadExisting" class="rounded-xl bg-white border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-50">
+            Load existing votes for table
+          </button>
+          <button id="saveVotes" class="rounded-xl bg-emerald-600 text-white px-5 py-2 text-sm font-semibold hover:bg-emerald-700">
+            Save votes
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <section class="rounded-2xl bg-white shadow-sm border border-slate-200 p-5">
+      <h2 class="text-lg font-semibold mb-3">Current scoreboard (preview)</h2>
+      <div class="overflow-x-auto">
+        <table class="min-w-full text-sm">
+          <thead class="text-slate-600">
+            <tr>
+              <th class="text-left py-2 pr-4">Rank</th>
+              <th class="text-left py-2 pr-4">Country / Wine</th>
+              <th class="text-right py-2">Points</th>
+            </tr>
+          </thead>
+          <tbody id="scoreboardPreview" class="divide-y divide-slate-200"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+<script>
+  const POINTS = [12,10,8,6,4,2];
+  let STATE = null;
+
+  const el = (id) => document.getElementById(id);
+
+  function showBanner(msg, type="info") {
+    const b = el("banner");
+    b.classList.remove("hidden");
+    b.textContent = msg;
+    b.className = "rounded-xl border p-4 text-sm " + (
+      type === "error"
+        ? "border-rose-200 bg-rose-50 text-rose-900"
+        : type === "success"
+          ? "border-emerald-200 bg-emerald-50 text-emerald-900"
+          : "border-amber-200 bg-amber-50 text-amber-900"
+    );
+    window.setTimeout(() => b.classList.add("hidden"), 3500);
+  }
+
+  function optionLabel(w) {
+    const flag = w.flagEmoji ? w.flagEmoji + " " : "";
+    const wine = w.wineName ? " — " + w.wineName : "";
+    return flag + w.countryName + wine;
+  }
+
+  function renderSetupInputs(wines) {
+    const wrap = el("wineInputs");
+    wrap.innerHTML = "";
+    wines.forEach((w, i) => {
+      const row = document.createElement("div");
+      row.className = "grid grid-cols-12 gap-2";
+      row.innerHTML = `
+        <div class="col-span-5">
+          <label class="text-xs text-slate-600">Country</label>
+          <input data-field="countryName" data-idx="${i}" value="${escapeHtml(w.countryName || "")}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Country"/>
+        </div>
+        <div class="col-span-5">
+          <label class="text-xs text-slate-600">Wine name (optional)</label>
+          <input data-field="wineName" data-idx="${i}" value="${escapeHtml(w.wineName || "")}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="Wine name"/>
+        </div>
+        <div class="col-span-2">
+          <label class="text-xs text-slate-600">Flag</label>
+          <input data-field="flagEmoji" data-idx="${i}" value="${escapeHtml(w.flagEmoji || "")}" class="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm" placeholder="🇸🇪"/>
+        </div>
+      `;
+      wrap.appendChild(row);
+    });
+  }
+
+  function renderTables(tables) {
+    const sel = el("tableSelect");
+    sel.innerHTML = "";
+    for (const t of tables) {
+      const opt = document.createElement("option");
+      opt.value = t.id;
+      opt.textContent = t.name;
+      sel.appendChild(opt);
+    }
+  }
+
+  function renderVoteGrid(state) {
+    const grid = el("voteGrid");
+    grid.innerHTML = "";
+    for (const p of POINTS) {
+      const card = document.createElement("div");
+      card.className = "rounded-2xl border border-slate-200 p-4";
+      card.innerHTML = `
+        <div class="flex items-center justify-between mb-2">
+          <div class="text-sm font-semibold">${p} points</div>
+        </div>
+        <select data-points="${p}" class="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"></select>
+      `;
+      grid.appendChild(card);
+    }
+    refreshWineDropdowns();
+  }
+
+  function refreshWineDropdowns() {
+    // Prevent duplicates by filtering options based on current selections.
+    const selects = Array.from(document.querySelectorAll("#voteGrid select"));
+    const chosenWineIds = new Set(selects.map(s => Number(s.value)).filter(Boolean));
+
+    for (const sel of selects) {
+      const points = Number(sel.getAttribute("data-points"));
+      const current = Number(sel.value) || null;
+
+      sel.innerHTML = "";
+      const blank = document.createElement("option");
+      blank.value = "";
+      blank.textContent = "Select a wine…";
+      sel.appendChild(blank);
+
+      for (const w of STATE.wines) {
+        if (current === w.id || !chosenWineIds.has(w.id)) {
+          const opt = document.createElement("option");
+          opt.value = w.id;
+          opt.textContent = optionLabel(w);
+          sel.appendChild(opt);
+        }
+      }
+
+      if (current) sel.value = String(current);
+    }
+  }
+
+  function getVotesFromUI() {
+    const selects = Array.from(document.querySelectorAll("#voteGrid select"));
+    const votes = [];
+    for (const sel of selects) {
+      const points = Number(sel.getAttribute("data-points"));
+      const wineId = Number(sel.value);
+      if (!wineId) return { error: "Please select a wine for every point value." };
+      votes.push({ wineId, points });
+    }
+    // Check duplicates client-side for safety
+    const wineSet = new Set(votes.map(v => v.wineId));
+    const pointsSet = new Set(votes.map(v => v.points));
+    if (wineSet.size !== 6) return { error: "Each wine must be used exactly once." };
+    if (pointsSet.size !== 6) return { error: "Each points value must be used exactly once." };
+    return { votes };
+  }
+
+  function clearVoteUI() {
+    const selects = Array.from(document.querySelectorAll("#voteGrid select"));
+    for (const sel of selects) sel.value = "";
+    refreshWineDropdowns();
+  }
+
+  function renderProgress(state) {
+    el("progress").textContent = `Tables completed: ${state.submittedCount} / ${state.tablesCount} — Last updated: ${new Date(state.lastUpdated).toLocaleTimeString()}`;
+  }
+
+  function renderScoreboardPreview(state) {
+    const body = el("scoreboardPreview");
+    body.innerHTML = "";
+    state.scoreboard.forEach((w, idx) => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td class="py-2 pr-4">${idx + 1}</td>
+        <td class="py-2 pr-4">
+          <div class="font-medium">${escapeHtml((w.flagEmoji ? w.flagEmoji + " " : "") + w.countryName)}</div>
+          ${w.wineName ? `<div class="text-xs text-slate-500">${escapeHtml(w.wineName)}</div>` : ""}
+        </td>
+        <td class="py-2 text-right font-semibold tabular-nums">${w.totalPoints}</td>
+      `;
+      body.appendChild(tr);
+    });
+  }
+
+  function renderLockState(state) {
+    const badge = el("lockBadge");
+    const btn = el("toggleLock");
+    if (state.locked) {
+      badge.textContent = "Locked";
+      badge.className = "text-xs px-2 py-1 rounded-full bg-rose-100 text-rose-800";
+      btn.textContent = "Unlock";
+    } else {
+      badge.textContent = "Unlocked";
+      badge.className = "text-xs px-2 py-1 rounded-full bg-emerald-100 text-emerald-800";
+      btn.textContent = "Lock";
+    }
+  }
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, s => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[s]));
+  }
+
+  async function apiGetState() {
+    const res = await fetch("/api/state");
+    const data = await res.json();
+    return data;
+  }
+
+  async function init() {
+    STATE = await apiGetState();
+    renderSetupInputs(STATE.wines);
+    el("tablesCount").value = STATE.tablesCount || 8;
+    renderTables(STATE.tables);
+    renderVoteGrid(STATE);
+    renderProgress(STATE);
+    renderScoreboardPreview(STATE);
+    renderLockState(STATE);
+
+    document.querySelectorAll("#voteGrid select").forEach(s => {
+      s.addEventListener("change", refreshWineDropdowns);
+    });
+
+    el("applySetup").addEventListener("click", async () => {
+      if (!confirm("Apply setup? This will reset all votes.")) return;
+
+      const wines = [];
+      const inputs = Array.from(document.querySelectorAll("#wineInputs input"));
+      for (let i = 0; i < 6; i++) {
+        const get = (field) => inputs.find(x => x.getAttribute("data-idx") == i && x.getAttribute("data-field") === field)?.value || "";
+        wines.push({
+          countryName: get("countryName").trim(),
+          wineName: get("wineName").trim(),
+          flagEmoji: get("flagEmoji").trim()
+        });
+      }
+      const tablesCount = Number(el("tablesCount").value);
+
+      const res = await fetch("/api/setup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ wines, tablesCount })
+      });
+
+      const data = await res.json();
+      if (!res.ok) return showBanner(data.error || "Setup failed.", "error");
+
+      STATE = data;
+      renderSetupInputs(STATE.wines);
+      renderTables(STATE.tables);
+      renderVoteGrid(STATE);
+      renderProgress(STATE);
+      renderScoreboardPreview(STATE);
+      renderLockState(STATE);
+      clearVoteUI();
+      showBanner("Setup applied.", "success");
+      document.querySelectorAll("#voteGrid select").forEach(s => s.addEventListener("change", refreshWineDropdowns));
+    });
+
+    el("resetVotes").addEventListener("click", async () => {
+      if (!confirm("Reset all votes?")) return;
+      const res = await fetch("/api/reset", { method: "POST" });
+      const data = await res.json();
+      STATE = data;
+      renderProgress(STATE);
+      renderScoreboardPreview(STATE);
+      renderLockState(STATE);
+      clearVoteUI();
+      showBanner("Votes reset.", "success");
+    });
+
+    el("toggleLock").addEventListener("click", async () => {
+      const desired = !STATE.locked;
+      const res = await fetch("/api/lock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ locked: desired })
+      });
+      const data = await res.json();
+      if (!res.ok) return showBanner(data.error || "Lock toggle failed.", "error");
+      STATE = data;
+      renderLockState(STATE);
+      showBanner(desired ? "Voting locked." : "Voting unlocked.", "success");
+    });
+
+    el("loadExisting").addEventListener("click", async () => {
+      const tableId = Number(el("tableSelect").value);
+      const res = await fetch(`/api/votes/${tableId}`);
+      const data = await res.json();
+      if (!res.ok) return showBanner(data.error || "Failed to load votes.", "error");
+      // populate
+      const map = new Map((data.votes || []).map(v => [v.points, v.wineId]));
+      const selects = Array.from(document.querySelectorAll("#voteGrid select"));
+      for (const sel of selects) {
+        const p = Number(sel.getAttribute("data-points"));
+        sel.value = map.get(p) ? String(map.get(p)) : "";
+      }
+      refreshWineDropdowns();
+      showBanner("Loaded existing votes.", "success");
+    });
+
+    el("saveVotes").addEventListener("click", async () => {
+      const tableId = Number(el("tableSelect").value);
+      const { votes, error } = getVotesFromUI();
+      if (error) return showBanner(error, "error");
+
+      const res = await fetch(`/api/votes/${tableId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ votes })
+      });
+      const data = await res.json();
+      if (!res.ok) return showBanner(data.error || "Save failed.", "error");
+
+      STATE = data;
+      renderProgress(STATE);
+      renderScoreboardPreview(STATE);
+      renderLockState(STATE);
+      showBanner("Votes saved and broadcast.", "success");
+    });
+
+    // Live updates via SSE so admin preview stays in sync too
+    const es = new EventSource("/events");
+    es.addEventListener("state", (ev) => {
+      try {
+        const s = JSON.parse(ev.data);
+        STATE = s;
+        renderProgress(STATE);
+        renderScoreboardPreview(STATE);
+        renderLockState(STATE);
+      } catch {}
+    });
+  }
+
+  init().catch(err => showBanner(err.message || "Init failed", "error"));
+</script>
+</body>
+</html>
